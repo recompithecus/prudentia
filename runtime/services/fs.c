@@ -458,7 +458,7 @@ static void file(Service *s, IpcReq *req, IpcResp *resp) {
         if (pwrite(f->fd, (void *)(uintptr_t)a->addr, (size_t)size, off) < 0) resp->result = errno_result();
         break;
     }
-    case 2: fsync(f->fd); break;
+    case 2: if (fsync(f->fd)) resp->result = errno_result(); break;
     case 3: if (ftruncate(f->fd, IN(int64_t, 0))) resp->result = errno_result(); break;
     case 4: {
         struct stat sb;

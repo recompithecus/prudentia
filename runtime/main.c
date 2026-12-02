@@ -196,7 +196,7 @@ int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
 #endif
     const char *root = "extracted";  // (in the data root)
-    bool skip_launcher = getenv("EOWRECOMP_NO_LAUNCHER") || getenv("EOWRECOMP_INPUT");  // tests boot straight in
+    bool skip_launcher = true;  // tests boot straight in
     static char arg_root[4096];  // (realpath: PATH_MAX)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--play")) skip_launcher = true;
@@ -217,11 +217,13 @@ int main(int argc, char **argv) {
     for (bool title = !skip_launcher;;) {
         if (title) {  // start screen (runtime/ui/launcher.mm): game files setup, settings
             extern void launcher_run(const char *root);
-            launcher_run(root);
+            fprintf(stderr, "Setup is disabled: prepare owned files off-device on aka.\n");
+            return 2;
         }
         boot(root);
         int kind = ui_run();  // window and input on the main thread; returns when a reboot is requested
         teardown();
-        title = kind == RT_REBOOT_TITLE;
+        if (kind == RT_REBOOT_TITLE) return 0;
+        title = false;
     }
 }
