@@ -424,8 +424,27 @@ static const char *in_path(IpcReq *req, int i) {
     return "";
 }
 
-static void host_path(HostFs *fs, const char *p, char *out, size_t n) {
-    snprintf(out, n, "%s%s%s", fs->root, p[0] == '/' ? "" : "/", p);
+static bool host_path(HostFs *fs, const char *p, char *out, size_t n) {
+    // A single leading slash is relative to this guest mount, never the host.
+    // Refuse ambiguous components before filesystem operations or journaling.
+    if (!p || strnlen(p, n) == n) return false;
+    const char *rel = p + (p[0] == '/');
+    for (const char *part = rel; *part;) {
+        size_t len = strcspn(part, "/");
+        if (!len || (len == 1 && part[0] == '.') ||
+            (len == 2 && part[0] == '.' && part[1] == '.')) return false;
+        for (size_t i = 0; i < len; i++)
+            if (part[i] == '\\' || part[i] == ':') return false;
+        part += len;
+        if (*part) part++;  // one trailing directory separator is valid
+    }
+    // HostDir and HostFs have the smallest stored path buffers in this runtime.
+    // Do not admit a path that later gets truncated in a file/journal record.
+    size_t root_len = strnlen(fs->root, sizeof fs->root);
+    size_t size = root_len + 1 + strlen(rel);
+    if (root_len == sizeof fs->root || size >= n || size >= sizeof fs->root) return false;
+    int written = snprintf(out, n, "%s/%s", fs->root, rel);
+    return written >= 0 && (size_t)written < n;
 }
 
 static uint32_t errno_result(void) {
@@ -538,7 +557,12 @@ static int rm_rf(const char *p, bool keep_root) {
 static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
     HostFs *fs = s->state;
     char p[2048], p2[2048];
-    host_path(fs, in_path(req, 0), p, sizeof p);
+    if (!host_path(fs, in_path(req, 0), p, sizeof p) ||
+        ((req->cmd == 5 || req->cmd == 6) &&
+         !host_path(fs, in_path(req, 1), p2, sizeof p2))) {
+        resp->result = MAKE_RESULT(2, 4000);
+        return;
+    }
     switch (req->cmd) {
     case 0: {  // CreateFile(option, size)
         int fd = open(p, O_CREAT | O_EXCL | O_RDWR, 0644);
@@ -552,7 +576,6 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
     case 3: if (rmdir(p)) resp->result = errno_result(); break;
     case 4: if (rm_rf(p, false)) resp->result = errno_result(); break;
     case 5: case 6:
-        host_path(fs, in_path(req, 1), p2, sizeof p2);
         if (rename(p, p2)) resp->result = errno_result();
         break;
     case 7: {  // GetEntryType
